@@ -1256,6 +1256,7 @@ func (s *workflowResetterSuite) TestReapplyEvents() {
 							false,
 							event.Links,
 						).Return(&historypb.HistoryEvent{}, nil)
+						ms.EXPECT().GenerateActivityCancelCommandsForClose().Return(nil)
 					}
 				}
 			}
