@@ -138,6 +138,8 @@ type (
 		Metrics *metrics.Config `yaml:"metrics"`
 		// Settings for authentication and authorization
 		Authorization Authorization `yaml:"authorization"`
+		// RequireRemoteClusterAuth fails outbound remote-cluster RPCs that have no token (and fails server boot if no TokenProvider is set)
+		RequireRemoteClusterAuth bool `yaml:"requireRemoteClusterAuth"`
 	}
 
 	// RootTLS contains all TLS settings for the Temporal server
