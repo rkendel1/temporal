@@ -41,6 +41,36 @@ Always use `require.X` (and `protorequire.X`) instead of `assert.X` (and `protoa
 `assert` records a failure but lets the test continue, which often leads to confusing
 cascading errors.
 
+### Polling with await.Require
+
+For polling/retry loops in tests, use `await.Require` (or `await.Requiref`)
+from `common/testing/await` instead of testify's `EventuallyWithT` or `Eventually`.
+
+```go
+await.Require(t, func(t *await.T) {
+    resp, err := client.GetStatus(ctx)
+    require.NoError(t, err)
+    require.Equal(t, "ready", resp.Status)
+}, 5*time.Second, 200*time.Millisecond)
+```
+
+In parallelsuite-based tests, use `s.Await` directly:
+
+```go
+s.Await(func(s *MySuite) {
+    s.Equal("ready", status)
+}, 5*time.Second, 200*time.Millisecond)
+```
+
+Use `AwaitTrue` / `RequireTrue` for bool-returning predicates:
+
+```go
+s.AwaitTrue(func(s *MySuite) bool {
+    s.NoError(cache.Refresh(ctx))
+    return cache.Ready()
+}, 5*time.Second, 200*time.Millisecond)
+```
+
 ### Parallelization
 
 All tests (and subtests!) should use `t.Parallel()` to be run concurrently;

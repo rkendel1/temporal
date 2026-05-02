@@ -7,9 +7,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	testifysuite "github.com/stretchr/testify/suite"
+	"go.temporal.io/server/common/testing/await"
 	"go.temporal.io/server/common/testing/historyrequire"
 	"go.temporal.io/server/common/testing/protorequire"
 )
@@ -17,8 +19,8 @@ import (
 // testingSuite is the constraint for suite types.
 type testingSuite interface {
 	testifysuite.TestingSuite
-	copySuite(t *testing.T) testingSuite
-	initSuite(t *testing.T)
+	copySuite(t *testing.T, assertT require.TestingT) testingSuite
+	initSuite(t *testing.T, assertT require.TestingT)
 }
 
 // Suite provides parallel test execution with require-style (fail-fast) assertions.
@@ -35,20 +37,23 @@ type Suite[T testingSuite] struct {
 }
 
 // copySuite creates a fresh suite instance initialized for the given *testing.T.
-func (s *Suite[T]) copySuite(t *testing.T) testingSuite {
+// assertT overrides which TestingT assertions are bound to; nil means use the copy's own guardT.
+func (s *Suite[T]) copySuite(t *testing.T, assertT require.TestingT) testingSuite {
 	cp := reflect.New(reflect.TypeFor[T]().Elem()).Interface().(T)
-	cp.initSuite(t)
+	cp.initSuite(t, assertT)
 	return cp
 }
 
-func (s *Suite[T]) initSuite(t *testing.T) {
+func (s *Suite[T]) initSuite(t *testing.T, assertT require.TestingT) {
 	g := &s.guardT
 	g.name = t.Name()
 	g.T = t
-	g.hasSubtests.Store(false)
-	s.Assertions = require.New(g)
-	s.ProtoAssertions = protorequire.New(g)
-	s.HistoryRequire = historyrequire.New(g)
+	if assertT == nil {
+		assertT = g
+	}
+	s.Assertions = require.New(assertT)
+	s.ProtoAssertions = protorequire.New(assertT)
+	s.HistoryRequire = historyrequire.New(assertT)
 }
 
 // T returns the *testing.T, panicking if the guard has been sealed.
@@ -66,8 +71,36 @@ func (s *Suite[T]) Run(name string, fn func(T)) bool {
 	s.guardT.markHasSubtests()
 	return pt.Run(name, func(t *testing.T) {
 		t.Parallel() //nolint:testifylint // parallelsuite intentionally supports parallel subtests
-		fn(s.copySuite(t).(T))
+		fn(s.copySuite(t, nil).(T))
 	})
+}
+
+// Await calls fn repeatedly until all assertions pass or timeout is reached.
+func (s *Suite[T]) Await(fn func(T), timeout, interval time.Duration) {
+	s.Awaitf(fn, timeout, interval, "")
+}
+
+// Awaitf is like Await but includes a format string appended to the failure message.
+func (s *Suite[T]) Awaitf(fn func(T), timeout, interval time.Duration, msg string, args ...any) {
+	s.guardT.Helper() // enforces guard: panics if Run() was already called
+	t := s.guardT.T
+	await.Requiref(t, func(at *await.T) {
+		fn(s.copySuite(t, at).(T))
+	}, timeout, interval, msg, args...)
+}
+
+// AwaitTrue calls fn repeatedly until it returns true and all assertions pass, or timeout is reached.
+func (s *Suite[T]) AwaitTrue(fn func(T) bool, timeout, interval time.Duration) {
+	s.AwaitTruef(fn, timeout, interval, "")
+}
+
+// AwaitTruef is like AwaitTrue but includes a format string appended to the failure message.
+func (s *Suite[T]) AwaitTruef(fn func(T) bool, timeout, interval time.Duration, msg string, args ...any) {
+	s.guardT.Helper() // enforces guard: panics if Run() was already called
+	t := s.guardT.T
+	await.RequireTruef(t, func(at *await.T) bool {
+		return fn(s.copySuite(t, at).(T))
+	}, timeout, interval, msg, args...)
 }
 
 // Run discovers and runs all exported Test* methods on the given suite in parallel.
@@ -109,7 +142,7 @@ func Run[T testingSuite](t *testing.T, s T, args ...any) {
 		t.Run(method.Name, func(t *testing.T) {
 			t.Parallel()
 
-			cpS := s.copySuite(t)
+			cpS := s.copySuite(t, nil)
 			callArgs := append([]reflect.Value{reflect.ValueOf(cpS)}, argVals...)
 			method.Func.Call(callArgs)
 		})
